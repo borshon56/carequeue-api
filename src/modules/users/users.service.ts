@@ -69,6 +69,13 @@ export class UsersService {
     }
 
     const updatedUser = await this.userRepository.save(user);
+    await this.audit.log({
+      actorUserId: userId,
+      action: 'USER_PROFILE_UPDATED',
+      entity: 'users',
+      entityId: userId,
+      newValues: { fields: Object.keys(dto) },
+    });
 
     return this.safeUser(updatedUser);
   }
@@ -219,6 +226,32 @@ export class UsersService {
     user.role = dto.role;
 
     const updated = await users.save(user);
+
+    // Keep role and profiles consistent:
+    // - becoming a PATIENT guarantees a patient profile exists;
+    // - leaving DOCTOR deactivates the doctor profile and blocks future
+    //   open slots so patients cannot book a non-doctor;
+    // - old patient/doctor rows are kept for appointment history and are
+    //   unreachable because endpoints are role-guarded.
+    if (dto.role === UserRole.PATIENT) {
+      await manager.query(
+        `INSERT INTO patients (user_id) VALUES ($1)
+         ON CONFLICT (user_id) DO NOTHING`,
+        [user.id],
+      );
+    }
+    if (oldRole === UserRole.DOCTOR && dto.role !== UserRole.DOCTOR) {
+      await manager.query(
+        `UPDATE doctor_slots SET status = 'BLOCKED'
+          WHERE status = 'OPEN' AND start_at > now()
+            AND doctor_id IN (SELECT id FROM doctors WHERE user_id = $1)`,
+        [user.id],
+      );
+      await manager.query(
+        `UPDATE doctors SET is_active = false WHERE user_id = $1`,
+        [user.id],
+      );
+    }
 
     await this.audit.log({
       actorUserId: adminId,

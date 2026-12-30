@@ -1,132 +1,658 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# CareFlow
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+## Smart Hospital Appointment & Patient Flow Management System
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+CareFlow is a focused hospital outpatient appointment and patient-flow
+platform evolving from the existing CareQueue NestJS REST API.
 
-## Description
+The current priority is to finish and stabilize the backend before
+starting the final-term frontend work.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+> **Status (2026-12-30):** Backend freeze candidate. Waitlist slot
+> recovery and queue position/ETA are implemented, migrated and tested
+> (31 unit tests; live integration flow verified against PostgreSQL).
+> Frontend, Figma, Docker and deployment are the next phase.
 
-## Project setup
+------------------------------------------------------------------------
 
-```bash
-$ npm install
+## 1. Current project decisions
+
+  -----------------------------------------------------------------------
+  Area                                Decision
+  ----------------------------------- -----------------------------------
+  Project name                        CareFlow
+
+  Product scope                       Hospital outpatient appointments
+                                      and patient flow
+
+  Backend foundation                  Keep existing NestJS modular
+                                      monolith
+
+  Database                            PostgreSQL
+
+  ORM                                 TypeORM
+
+  Authentication                      Existing JWT authentication and
+                                      role guards
+
+  Signature feature 1                 Appointment cancellation recovery
+                                      using a waitlist
+
+  Signature feature 2                 Queue visibility and estimated
+                                      waiting time
+
+  SMS provider                        SSL Wireless only, if needed later
+
+  SMS/API key integration             Not required now; postpone until
+                                      explicitly needed
+
+  Frontend                            Next.js, after backend
+                                      stabilization
+
+  Design                              Figma before frontend coding
+
+  Team                                Four members including the team
+                                      lead
+
+  Team lead                           Owns integration and most bonus
+                                      requirements
+
+  Current deadline                    Finish backend work today,
+                                      prioritizing essential
+                                      functionality
+  -----------------------------------------------------------------------
+
+### Scope control
+
+Do not turn CareFlow into a full hospital ERP. Do not add inpatient
+management, pharmacy, laboratory, billing, AI diagnosis, microservices,
+or other large modules for this release.
+
+Do not add Redis, BullMQ, WebSockets, or external APIs unless a
+demonstrated requirement makes them necessary. Start with the simplest
+reliable implementation.
+
+------------------------------------------------------------------------
+
+## 2. Product goal
+
+CareFlow should help patients and hospital staff coordinate outpatient
+appointments and understand queue progress.
+
+The product focuses on:
+
+1.  Doctor and appointment management.
+2.  Appointment cancellation recovery.
+3.  Queue status and estimated waiting time.
+4.  Role-specific workflows for patients, receptionists, doctors and
+    admins.
+
+### Feature 1 --- Appointment cancellation recovery
+
+When a booked appointment is cancelled:
+
+1.  Identify the released doctor slot.
+2.  Find eligible patients on the waitlist for that doctor and
+    acceptable time.
+3.  Create a time-limited offer for the next eligible patient.
+4.  Show the offer inside the application.
+5.  Let the patient accept or decline.
+6.  On acceptance, recheck and reserve the slot in a database
+    transaction.
+7.  If the offer expires or is declined, offer the slot to the next
+    eligible patient.
+
+Business rules:
+
+-   The database is the source of truth.
+-   A notification never reserves an appointment slot.
+-   Only one active offer should control a released slot at a time.
+-   Acceptance must revalidate slot availability inside a transaction.
+-   Expired or declined offers cannot be accepted.
+-   Repeated requests must not create duplicate active offers.
+-   If nobody accepts, the slot remains available for normal booking.
+
+Initial implementation should use in-app offers. SMS is not required to
+complete this feature.
+
+### Feature 2 --- Queue visibility and estimated waiting time
+
+Use the existing queue-ticket and appointment data wherever possible.
+
+Display:
+
+-   Patient's own token.
+-   Currently serving token.
+-   Number of patients ahead.
+-   Queue status.
+-   Estimated waiting time.
+
+Use actual completed consultation durations when sufficient history
+exists. Otherwise use a documented fallback estimate. Clearly label the
+value as an estimate, not a guaranteed consultation time.
+
+Start with an authorized REST endpoint and modest frontend polling. Do
+not introduce WebSockets or Redis Pub/Sub unless polling is shown to be
+insufficient.
+
+------------------------------------------------------------------------
+
+## 3. Existing backend foundation
+
+The supplied backend already contains these modules:
+
+-   `auth`
+-   `users`
+-   `patients`
+-   `doctors`
+-   `departments`
+-   `specializations`
+-   `slots`
+-   `appointments`
+-   `queue-tickets`
+-   `audit-logs`
+
+It uses NestJS, TypeScript, PostgreSQL, TypeORM, JWT authentication, DTO
+validation, migrations and Swagger.
+
+The existing scheduling and queue workflows contain database transaction
+and locking logic. Preserve and test these protections instead of
+replacing them unnecessarily.
+
+### Existing API route groups
+
+  Module            Route group
+  ----------------- --------------------
+  Authentication    `/auth`
+  Users             `/users`
+  Patients          `/patients`
+  Doctors           `/doctors`
+  Departments       `/departments`
+  Specializations   `/specializations`
+  Doctor slots      `/slots`
+  Appointments      `/appointments`
+  Queue tickets     `/queue-tickets`
+  Audit logs        `/audit-logs`
+
+Swagger documentation is available at `/docs` when the backend is
+running. Check the controllers and Swagger definitions for exact DTOs
+and role permissions.
+
+### Waitlist and health API additions (implemented)
+
+  -------------------------------------------------------------------------------------
+  Feature                 Proposed endpoint                     Purpose
+  ----------------------- ------------------------------------- -----------------------
+  Waitlist                `POST /waitlist`                      Patient joins a
+                                                                waitlist
+
+  Waitlist                `GET /waitlist/me`                    Patient views own
+                                                                waitlist entries
+
+  Waitlist                `DELETE /waitlist/:id`                Patient leaves a
+                                                                waitlist
+
+  Offers                  `GET /waitlist/offers/me`             Patient views own
+                                                                offers
+
+  Offers                  `POST /waitlist/offers/:id/accept`    Patient accepts an
+                                                                offer
+
+  Offers                  `POST /waitlist/offers/:id/decline`   Patient declines an
+                                                                offer
+
+  Queue                   Existing queue responses extended    patientsAhead,
+                                                                currentlyServingToken,
+                                                                estimatedWaitMinutes,
+                                                                etaBasis
+  Waitlist (staff)        `GET /waitlist`                      Reception/admin board
+  Health                  `GET /health/live`, `/health/ready`  Liveness / readiness
+  -------------------------------------------------------------------------------------
+
+Prefer extending existing queue endpoints instead of creating redundant
+endpoints.
+
+------------------------------------------------------------------------
+
+## 4. Backend completion plan
+
+The immediate goal is to finish the backend today without unnecessary
+refactoring.
+
+### Step 1 --- Establish baseline
+
+-   [x] Confirm the correct repository folder and branch.
+-   [x] Confirm `.env` is not tracked by Git.
+-   [x] Install dependencies from the lockfile.
+-   [x] Run the build and record the result.
+-   [x] Run lint and record the result.
+-   [x] Run unit tests and record the result.
+-   [x] Run end-to-end tests if the local database is ready.
+-   [x] Verify database migrations.
+-   [x] Start the API and open Swagger.
+
+Commands:
+
+``` bash
+npm ci
+npm run build
+npm run lint
+npm run test
 ```
 
-## Compile and run the project
+### Step 2 --- Fix essential backend issues
 
-```bash
-# development
-$ npm run start
+Prioritize issues that can break frontend integration or compromise
+correctness:
 
-# watch mode
-$ npm run start:dev
+-   [x] Fix critical role and profile consistency problems.
+-   [x] Revalidate active user, patient and doctor status inside
+    critical transactions.
+-   [x] Verify appointment booking and cancellation concurrency
+    protections.
+-   [x] Verify queue check-in and status transitions.
+-   [x] Review audit logging for important mutations.
+-   [x] Confirm DTO validation and role permissions.
+-   [x] Confirm patients cannot access other patients' private records.
+-   [x] Configure CORS for the expected frontend origin.
+-   [x] Validate required environment configuration.
+-   [x] Ensure errors are understandable and consistent.
 
-# production mode
-$ npm run start:prod
+Avoid broad refactoring. Fix blockers and preserve working behavior.
+
+### Step 3 --- Implement the two focused features
+
+-   [x] Add minimal waitlist and offer entities.
+-   [x] Add and test the database migration.
+-   [x] Implement joining, viewing and leaving a waitlist.
+-   [x] Implement time-limited offers after cancellation.
+-   [x] Implement safe offer acceptance and decline.
+-   [x] Test expired offers and concurrent acceptance.
+-   [x] Calculate queue position and estimated waiting time.
+-   [x] Test empty queue, active queue and insufficient history.
+-   [x] Verify patient/staff authorization.
+
+### Step 4 --- Backend freeze
+
+-   [x] Clean install succeeds.
+-   [x] Build succeeds.
+-   [x] Lint succeeds or remaining warnings are documented.
+-   [x] Relevant tests pass.
+-   [x] Migrations apply to a clean local database.
+-   [x] Swagger reflects the final endpoints.
+-   [x] Every endpoint has a documented role and purpose.
+-   [x] No external API key is required.
+-   [x] Commit/tag the backend integration baseline.
+
+------------------------------------------------------------------------
+
+## 5. Final-term requirements from the course guide
+
+The final-term project requires a Next.js frontend that consumes the
+existing NestJS REST API. Every role must be able to perform its
+permitted work through the browser, not through Swagger or Postman.
+
+### Mandatory requirements
+
+  -----------------------------------------------------------------------
+  Requirement                         Expected implementation/evidence
+  ----------------------------------- -----------------------------------
+  Figma design first                  Colors, typography, spacing,
+                                      reusable components, all role
+                                      pages, desktop/mobile frames,
+                                      loading/empty/error states
+
+  UI implemented from Figma           Working pages follow the approved
+                                      design
+
+  Consistent responsive design        Shared layout and components,
+                                      360px-to-desktop support
+
+  Proper form validation              Client rules match backend DTOs;
+                                      field errors and server `400`/`409`
+                                      messages
+
+  Proper hooks                        Appropriate built-in hooks and at
+                                      least two custom hooks
+
+  Rendering methods                   SSG, SSR, CSR and Suspense with
+                                      justified choices
+
+  Optimization                        `next/image`, `next/font`, dynamic
+                                      imports, pagination, debounced
+                                      search, caching and metadata
+
+  UI for all APIs                     Every permitted endpoint accessible
+                                      from the correct role's UI with
+                                      loading, success, empty and error
+                                      feedback
+  -----------------------------------------------------------------------
+
+### Bonus requirements
+
+The team lead intends to handle the bonus work:
+
+-   Zod schemas and inferred TypeScript types.
+-   Docker multi-stage builds and Docker Compose.
+-   HTTPS deployment.
+-   Role-specific dashboards with real API data and at least two charts
+    per role.
+-   CI/CD pipeline.
+
+These are optional in the course guide but will be attempted after core
+functionality is complete.
+
+------------------------------------------------------------------------
+
+## 6. Team allocation after backend completion
+
+There are four members including the team lead. Work will be distributed
+only after the backend API contract is stable.
+
+The three other members must receive substantial workstreams, not tiny
+isolated tasks.
+
+  -----------------------------------------------------------------------
+  Member                              Main ownership
+  ----------------------------------- -----------------------------------
+  Team Lead (you)                     Overall integration, architecture,
+                                      code review, coordination and all
+                                      bonus requirements
+
+  Member 2                            Figma design system and substantial
+                                      frontend implementation
+
+  Member 3                            Patient and doctor workflows, API
+                                      integration and testing
+
+  Member 4                            Receptionist and admin workflows,
+                                      API integration and testing
+  -----------------------------------------------------------------------
+
+Finalize the page-by-page and endpoint-by-endpoint allocation after
+reviewing each member's ability and the complete API mapping. Each
+member should own implementation, testing and documentation for their
+workstream.
+
+### Team workflow
+
+-   Agree on page and API ownership before parallel coding.
+-   Share final DTOs, endpoint list and role permissions.
+-   Pull the latest code before starting work.
+-   Build and test before committing.
+-   Review staged files before committing.
+-   Never commit `.env`, API credentials or real patient data.
+-   Use Trello only to record owner, task, status and evidence.
+
+------------------------------------------------------------------------
+
+## 7. Frontend page plan
+
+Figma must be completed before frontend implementation.
+
+  -----------------------------------------------------------------------
+  Area                                Pages
+  ----------------------------------- -----------------------------------
+  Public                              Home, doctor directory, doctor
+                                      details, login, registration
+
+  Patient                             Dashboard, profile, appointments,
+                                      booking, waitlist, live queue
+
+  Receptionist                        Dashboard, patient lookup, walk-in
+                                      registration, check-in, daily queue
+
+  Doctor                              Dashboard, availability,
+                                      appointments, live queue
+
+  Admin                               Dashboard, users, doctors,
+                                      departments, specializations, audit
+                                      logs
+  -----------------------------------------------------------------------
+
+Frontend standards:
+
+-   Shared design tokens and reusable components.
+-   Responsive layouts from 360px to desktop.
+-   Loading, empty, success and error states.
+-   Role-protected pages and backend authorization.
+-   Client validation aligned with backend DTOs.
+-   Pagination and debounced search for large lists.
+-   No cross-user caching of private patient data.
+-   Every permitted API endpoint mapped to a page and UI action.
+
+------------------------------------------------------------------------
+
+## 8. Local backend setup
+
+### Requirements
+
+-   Node.js compatible with the project dependencies.
+-   npm.
+-   PostgreSQL.
+-   Git.
+
+Redis, BullMQ and SSL Wireless are not required for the current backend
+milestone.
+
+### Install dependencies
+
+``` bash
+npm ci
 ```
 
-## Run tests
+### Configure environment
 
-```bash
-# unit tests
-$ npm run test
+Copy `.env.example` to `.env` and configure local database and JWT
+values. Never commit `.env`.
 
-# e2e tests
-$ npm run test:e2e
+Current example variables include (see `.env.example` for the full list,
+including `CORS_ORIGINS`, `CANCELLATION_CUTOFF_HOURS`,
+`HOSPITAL_TIME_ZONE` and `WAITLIST_OFFER_MINUTES`):
 
-# test coverage
-$ npm run test:cov
+``` env
+PORT=3000
+
+DB_HOST=localhost
+DB_PORT=5432
+DB_USERNAME=postgres
+DB_PASSWORD=your_local_password
+DB_NAME=carequeue
+
+JWT_SECRET=replace_with_a_long_random_secret_at_least_32_chars
+
+SLOT_DURATION_MINUTES=30
+
+ADMIN_FULL_NAME=System Administrator
+ADMIN_EMAIL=admin@careflow.local
+ADMIN_PASSWORD=use_a_strong_local_password
 ```
 
-## Deployment
+The appointment service also reads:
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+``` env
+CANCELLATION_CUTOFF_HOURS=2
+HOSPITAL_TIME_ZONE=Asia/Dhaka
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Add these to local `.env` if they are not already included in
+`.env.example`.
 
-## Observability
+### Database and migrations
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+Create the local PostgreSQL database, then run:
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
+``` bash
+npm run build
+npm run migration:show
+npm run migration:run
+npm run seed:admin
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+The supplied backend uses migrations and `synchronize: false`. Do not
+use automatic schema synchronization as a replacement for migrations.
 
-Or do it by hand:
+### Start API
 
-```bash
-$ npm install @nestjs/observe
+``` bash
+npm run start:dev
 ```
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
+Default API URL:
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+``` text
+http://localhost:3000
+```
 
-## Resources
+Swagger:
 
-Check out a few resources that may come in handy when working with NestJS:
+``` text
+http://localhost:3000/docs
+```
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+### Useful commands
 
-## Support
+  Command                      Purpose
+  ---------------------------- -----------------------------
+  `npm ci`                     Clean install from lockfile
+  `npm run build`              Compile API
+  `npm run lint`               Run Oxlint
+  `npm run test`               Run unit tests
+  `npm run test:watch`         Run tests in watch mode
+  `npm run test:cov`           Run tests with coverage
+  `npm run test:e2e`           Run end-to-end tests
+  `npm run migration:show`     Show migration status
+  `npm run migration:run`      Apply compiled migrations
+  `npm run migration:revert`   Revert last migration
+  `npm run seed:admin`         Create first admin account
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+------------------------------------------------------------------------
 
-## Stay in touch
+## 9. SMS integration --- postponed
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+SSL Wireless is the only SMS provider under consideration.
 
-## License
+**No SMS API key, sender ID, SMS credits or provider integration is
+needed for the current backend completion milestone.**
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+If SMS is added later:
+
+-   Use SSL Wireless only.
+-   Keep credentials in backend environment variables.
+-   Never expose tokens in Next.js.
+-   Keep SMS messages short and free of sensitive medical information.
+-   Record failures safely.
+-   Avoid duplicate notifications on retries.
+-   Confirm current pricing, VAT, sender ID and API requirements
+    directly with SSL Wireless.
+
+The initial waitlist feature must work with in-app offers even when SMS
+is not configured.
+
+------------------------------------------------------------------------
+
+## 10. Reliability and security rules
+
+Important API status codes:
+
+  Status   Meaning
+  -------- -----------------------------------
+  `400`    Invalid input or state transition
+  `401`    Missing or invalid authentication
+  `403`    Insufficient permission
+  `404`    Resource not found
+  `409`    Slot conflict or duplicate state
+  `429`    Rate limit exceeded
+  `500`    Unexpected server error
+  `503`    Temporary service unavailability
+
+Security rules:
+
+-   Keep secrets out of Git and frontend bundles.
+-   Enforce role-based access in the backend.
+-   Restrict patient data to authorized users.
+-   Do not log passwords, tokens or sensitive clinical data.
+-   Preserve database transactions for critical scheduling operations.
+-   Validate all DTOs on the server.
+-   Configure CORS for known frontend origins.
+-   Use HTTPS when deployed.
+
+------------------------------------------------------------------------
+
+## 11. Docker and deployment --- later work
+
+Dockerization and deployment begin after the API and frontend are
+stable.
+
+Planned Compose services:
+
+``` text
+docker-compose.yml
+  ├── web       Next.js frontend
+  ├── api       NestJS REST API
+  └── postgres  PostgreSQL database
+```
+
+Add Redis and a worker only if a demonstrated background-processing
+requirement justifies them.
+
+Docker requirements:
+
+-   Multi-stage builds.
+-   `.dockerignore`.
+-   Non-root runtime users.
+-   Health checks.
+-   Persistent database volume.
+-   Runtime secrets, not credentials baked into images.
+
+Deployment requirements:
+
+-   HTTPS.
+-   Production environment secrets.
+-   Deliberate database migrations.
+-   Health monitoring and logs.
+-   Backups.
+
+------------------------------------------------------------------------
+
+## 12. Definition of done
+
+An endpoint is not complete merely because it returns `200`.
+
+For each feature, verify:
+
+1.  Business rules.
+2.  Database migration.
+3.  DTO validation.
+4.  Authentication and role permissions.
+5.  Success response.
+6.  Invalid input response.
+7.  Conflict and failure response.
+8.  Automated tests.
+9.  Swagger/API documentation.
+10. Frontend page and evidence.
+
+------------------------------------------------------------------------
+
+## 13. Project principles
+
+1.  Finish and stabilize the existing backend before expanding it.
+2.  Keep CareFlow focused on outpatient appointments and patient flow.
+3.  Deliver waitlist cancellation recovery and queue ETA without
+    unnecessary infrastructure.
+4.  Do not implement SSL Wireless or any API key now.
+5.  Keep PostgreSQL as the source of truth.
+6.  Use polling before adding a real-time transport layer.
+7.  Do not add Redis/BullMQ unless a concrete need appears.
+8.  Complete Figma before frontend coding.
+9.  Map every permitted API endpoint to the frontend.
+10. Give the other three members substantial end-to-end workstreams.
+11. The team lead owns integration and bonus requirements.
+12. Keep the application runnable after each development increment.
+13. Document implemented, planned, tested and deployed features
+    honestly.
+
+------------------------------------------------------------------------
+
+**CareFlow --- Better appointment recovery. Clearer patient flow. More
+coordinated hospital visits.**

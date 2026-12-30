@@ -154,6 +154,13 @@ private readonly doctorsService: DoctorsService,
     }
 
     await this.patientRepository.save(patient);
+    await this.audit.log({
+      actorUserId: userId,
+      action: 'PATIENT_PROFILE_UPDATED',
+      entity: 'patients',
+      entityId: patient.id,
+      newValues: { fields: Object.keys(dto) },
+    });
 
     return this.getMyProfile(userId);
   }

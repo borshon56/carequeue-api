@@ -1,7 +1,7 @@
 import { Check, Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import type { Doctor } from '../../doctors/entities/doctor.entity.js';
 
-export enum SlotStatus { OPEN = 'OPEN', BLOCKED = 'BLOCKED', BOOKED = 'BOOKED' }
+export enum SlotStatus { OPEN = 'OPEN', BLOCKED = 'BLOCKED', BOOKED = 'BOOKED', HELD_FOR_OFFER = 'HELD_FOR_OFFER' }
 
 @Entity('doctor_slots')
 @Check('"end_at" > "start_at"')

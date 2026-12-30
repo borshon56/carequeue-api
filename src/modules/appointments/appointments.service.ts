@@ -24,6 +24,7 @@ import { UserRole } from '../../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator.js';
 import type { Paginated } from '../../common/dto/pagination.dto.js';
 import { AUDIT_LOGGER, type AuditLogger } from '../../common/audit/audit-logger.js';
+import { WaitlistService } from '../waitlist/waitlist.service.js';
 
 const HOUR = 3_600_000;
 
@@ -70,6 +71,7 @@ export class AppointmentsService {
     private readonly patientsService: PatientsService,
     private readonly doctorsService: DoctorsService,
     @Inject(AUDIT_LOGGER) private readonly audit: AuditLogger,
+    private readonly waitlistService: WaitlistService,
   ) {}
 
   // ------------------------------------------------------------------ booking
@@ -94,6 +96,16 @@ export class AppointmentsService {
         const slot = await this.slotsService.lockSlotForBooking(manager, dto.slotId);
 
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`patient:${patientId}`]);
+        // Revalidate inside the transaction: the account may have been
+        // deactivated after the pre-check above.
+        const activeRows = await manager.query(
+          `SELECT u.is_active AS "isActive" FROM patients p
+             JOIN users u ON u.id = p.user_id WHERE p.id = $1`,
+          [patientId],
+        ) as Array<{ isActive: boolean }>;
+        if (!activeRows[0]?.isActive) {
+          throw new BadRequestException('Patient account is inactive');
+        }
         await this.assertNoPatientClash(manager, patientId, slot);
 
         await this.slotsService.markSlotBooked(manager, slot.id);
@@ -164,7 +176,11 @@ export class AppointmentsService {
       appointment.cancellationReason = dto.reason?.trim() || null;
       await manager.getRepository(Appointment).save(appointment);
 
-      await this.slotsService.releaseSlot(manager, appointment.slotId); // BOOKED -> OPEN
+      // Smart slot recovery: hold the released slot for the next eligible
+      // waitlist patient, or reopen it when nobody is eligible.
+      await this.waitlistService.offerReleasedSlot(
+        manager, appointment.slotId, appointment.patientId, actor.userId,
+      );
 
       await this.audit.log({
         actorUserId: actor.userId,

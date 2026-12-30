@@ -15,6 +15,7 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { UserRole } from '../../common/enums/user-role.enum.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
 import { RolesGuard } from './guards/roles.guard.js';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
 @Controller('auth')
 export class AuthController {
@@ -36,6 +37,8 @@ getProfile(
 }
 
   @Post('register')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 15 * 60 * 1000 } })
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
@@ -50,6 +53,8 @@ adminCheck() {
 }
 
   @Post('login')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 15 * 60 * 1000 } })
   @HttpCode(HttpStatus.OK)
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);

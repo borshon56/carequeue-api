@@ -1,10 +1,14 @@
-
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_FILTER } from '@nestjs/core';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { validateEnv } from './config/env.validation.js';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import { RequestIdMiddleware } from './common/middleware/request-id.middleware.js';
 
 import { AuthModule } from './modules/auth/auth.module.js';
 import { UsersModule } from './modules/users/users.module.js';
@@ -16,12 +20,18 @@ import { SlotsModule } from './modules/slots/slots.module.js';
 import { AppointmentsModule } from './modules/appointments/appointments.module.js';
 import { QueueTicketsModule } from './modules/queue-tickets/queue-tickets.module.js';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module.js';
+import { HealthModule } from './modules/health/health.module.js';
+import { WaitlistModule } from './modules/waitlist/waitlist.module.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      validate: validateEnv,
     }),
+
+    // Generous global limit; login/register get a strict limit in AuthController.
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
 
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
@@ -48,8 +58,17 @@ import { AuditLogsModule } from './modules/audit-logs/audit-logs.module.js';
     AppointmentsModule,
     QueueTicketsModule,
     AuditLogsModule,
+    HealthModule,
+    WaitlistModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    { provide: APP_FILTER, useClass: HttpExceptionFilter },
+  ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(RequestIdMiddleware).forRoutes('*');
+  }
+}

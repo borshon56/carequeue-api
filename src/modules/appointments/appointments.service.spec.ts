@@ -45,7 +45,7 @@ function makeService(opts: { clash?: boolean; startsInHours?: number; status?: A
   const slotRepo = { findOneBy: vi.fn().mockResolvedValue(slot) };
   const manager = {
     getRepository: vi.fn((entity) => (entity === DoctorSlot ? slotRepo : appointmentRepo)),
-    query: vi.fn(async () => { calls.push('lockPatient'); return []; }),
+    query: vi.fn(async (sql: string) => sql.includes('pg_advisory') ? (calls.push('lockPatient'), []) : [{ isActive: true }]),
   };
   const dataSource = { transaction: vi.fn(async (cb) => cb(manager)) };
   const slotsService = {
@@ -58,6 +58,9 @@ function makeService(opts: { clash?: boolean; startsInHours?: number; status?: A
     getPatientById: vi.fn().mockResolvedValue({ id: OWN_PATIENT, user: { isActive: true } }),
   };
   const audit = { log: vi.fn(async () => { calls.push('audit'); }) };
+  const waitlistService = {
+    offerReleasedSlot: vi.fn(async () => { calls.push('offerRecovery'); return null; }),
+  };
 
   const service = new AppointmentsService(
     appointmentRepo as unknown as Repository<Appointment>,
@@ -66,6 +69,7 @@ function makeService(opts: { clash?: boolean; startsInHours?: number; status?: A
     patientsService as unknown as PatientsService,
     {} as DoctorsService,
     audit as AuditLogger,
+    waitlistService as never,
   );
   vi.spyOn(service, 'getView').mockResolvedValue({ id: APPT_ID } as never);
   return { service, calls, slotsService, appointment };
@@ -95,11 +99,11 @@ describe('AppointmentsService (Person 3)', () => {
     expect(slotsService.markSlotBooked).not.toHaveBeenCalled();
   });
 
-  it('cancels and releases the slot in the same transaction', async () => {
+  it('cancels and runs slot recovery in the same transaction', async () => {
     const { service, calls, appointment } = makeService({ startsInHours: 24 });
     await service.cancel(APPT_ID, { reason: 'busy' }, patientUser);
     expect(appointment.status).toBe(AppointmentStatus.CANCELLED);
-    expect(calls).toEqual(['saveAppointment', 'releaseSlot', 'audit']);
+    expect(calls).toEqual(['saveAppointment', 'offerRecovery', 'audit']);
   });
 
   it('blocks a patient from cancelling inside the cut-off window', async () => {

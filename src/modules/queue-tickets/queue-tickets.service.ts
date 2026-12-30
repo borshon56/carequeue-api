@@ -15,6 +15,28 @@ import { UserRole } from '../../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator.js';
 import { AUDIT_LOGGER, type AuditLogger } from '../../common/audit/audit-logger.js';
 
+/** Median consultation minutes; robust against one very long visit. */
+export function medianMinutes(durations: number[]): number | null {
+  const clean = durations.filter((d) => Number.isFinite(d) && d >= 1 && d <= 120)
+    .sort((a, b) => a - b);
+  if (clean.length < 3) return null;
+  const mid = Math.floor(clean.length / 2);
+  return clean.length % 2 ? clean[mid] : (clean[mid - 1] + clean[mid]) / 2;
+}
+
+export function estimateWaitMinutes(
+  patientsAhead: number,
+  durations: number[],
+  fallbackMinutes: number,
+): { estimatedWaitMinutes: number; etaBasis: 'HISTORY' | 'FALLBACK' } {
+  const median = medianMinutes(durations);
+  const perPatient = median ?? fallbackMinutes;
+  return {
+    estimatedWaitMinutes: Math.round(patientsAhead * perPatient),
+    etaBasis: median === null ? 'FALLBACK' : 'HISTORY',
+  };
+}
+
 @Injectable()
 export class QueueTicketsService {
   constructor(
@@ -113,7 +135,7 @@ export class QueueTicketsService {
       date,
       doctorId: doctorId ?? null,
       total: tickets.length,
-      items: tickets.map((ticket) => this.toView(ticket)),
+      items: await this.withQueueContext(tickets),
     };
   }
 
@@ -130,7 +152,7 @@ export class QueueTicketsService {
       .addOrderBy('q.token_number', 'ASC')
       .take(50)
       .getMany();
-    return { items: tickets.map((ticket) => this.toView(ticket)) };
+    return { items: await this.withQueueContext(tickets) };
   }
 
   async getById(id: string, actor?: AuthenticatedUser) {
@@ -149,7 +171,14 @@ export class QueueTicketsService {
         throw new ForbiddenException('Doctors can only view their own queue');
       }
     }
-    return this.toView(ticket);
+    if (actor?.role === UserRole.PATIENT) {
+      const patient = await this.patientsService.getMyProfile(actor.userId);
+      if (ticket.appointment?.patientId !== patient.id) {
+        throw new ForbiddenException('Patients can only view their own queue ticket');
+      }
+    }
+    const [view] = await this.withQueueContext([ticket]);
+    return view;
   }
 
   async updateStatus(id: string, dto: UpdateQueueStatusDto, actor: AuthenticatedUser, ipAddress?: string) {
@@ -177,6 +206,19 @@ export class QueueTicketsService {
       }
       if (dto.status === oldStatus) {
         throw new BadRequestException(`Queue ticket is already ${oldStatus}`);
+      }
+      if (dto.status === QueueTicketStatus.SERVING) {
+        const alreadyServing = await repo.createQueryBuilder('q')
+          .where('q.doctor_id = :doctorId', { doctorId: ticket.doctorId })
+          .andWhere('q.queue_date = :queueDate', { queueDate: ticket.queueDate })
+          .andWhere('q.status = :status', { status: QueueTicketStatus.SERVING })
+          .andWhere('q.id <> :id', { id: ticket.id })
+          .getExists();
+        if (alreadyServing) {
+          throw new ConflictException(
+            'Another patient is currently being served by this doctor. Complete that ticket first.',
+          );
+        }
       }
 
       if (dto.status === QueueTicketStatus.SERVING) ticket.calledAt = new Date();
@@ -206,6 +248,70 @@ export class QueueTicketsService {
       [hospitalTimeZone()],
     ) as Array<{ today: string }>;
     return rows[0].today;
+  }
+
+  /**
+   * Adds live-queue context to each ticket: currently serving token,
+   * patients ahead, and an honest ETA. ETA uses the median of the
+   * doctor's last 20 completed consultations when at least 3 exist;
+   * otherwise a labelled fallback (default slot length). The frontend
+   * polls these endpoints; no WebSocket/Redis needed at this scale.
+   */
+  private async withQueueContext(tickets: QueueTicket[]) {
+    const fallback = Number(process.env.SLOT_DURATION_MINUTES ?? 30) || 30;
+    const contexts = new Map<string, {
+      servingToken: number | null;
+      dayTickets: Array<{ tokenNumber: number; status: QueueTicketStatus }>;
+      durations: number[];
+    }>();
+
+    for (const ticket of tickets) {
+      const key = `${ticket.doctorId}:${ticket.queueDate}`;
+      if (contexts.has(key)) continue;
+      const dayTickets = await this.queueRepository.find({
+        where: { doctorId: ticket.doctorId, queueDate: ticket.queueDate },
+        select: { tokenNumber: true, status: true },
+        order: { tokenNumber: 'ASC' },
+      });
+      const completed = await this.queueRepository.createQueryBuilder('q')
+        .where('q.doctor_id = :doctorId', { doctorId: ticket.doctorId })
+        .andWhere('q.status = :status', { status: QueueTicketStatus.COMPLETED })
+        .andWhere('q.called_at IS NOT NULL AND q.completed_at IS NOT NULL')
+        .orderBy('q.completed_at', 'DESC')
+        .take(20)
+        .getMany();
+      contexts.set(key, {
+        servingToken: dayTickets.find(
+          (t) => t.status === QueueTicketStatus.SERVING,
+        )?.tokenNumber ?? null,
+        dayTickets,
+        durations: completed.map((t) =>
+          (t.completedAt!.getTime() - t.calledAt!.getTime()) / 60_000),
+      });
+    }
+
+    return tickets.map((ticket) => {
+      const ctx = contexts.get(`${ticket.doctorId}:${ticket.queueDate}`)!;
+      const waitingAhead = ticket.status === QueueTicketStatus.WAITING
+        ? ctx.dayTickets.filter((t) =>
+            t.status === QueueTicketStatus.WAITING &&
+            t.tokenNumber < ticket.tokenNumber).length
+        : 0;
+      const servingAhead = ticket.status === QueueTicketStatus.WAITING &&
+        ctx.servingToken !== null ? 1 : 0;
+      const patientsAhead = waitingAhead + servingAhead;
+      const eta = ticket.status === QueueTicketStatus.WAITING
+        ? estimateWaitMinutes(patientsAhead, ctx.durations, fallback)
+        : { estimatedWaitMinutes: 0, etaBasis: 'FALLBACK' as const };
+      return {
+        ...this.toView(ticket),
+        currentlyServingToken: ctx.servingToken,
+        patientsAhead,
+        estimatedWaitMinutes: eta.estimatedWaitMinutes,
+        etaBasis: eta.etaBasis,
+        etaLabel: 'Estimated waiting time (not a guaranteed consultation time)',
+      };
+    });
   }
 
   private toView(ticket: QueueTicket) {

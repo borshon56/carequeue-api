@@ -60,8 +60,8 @@ export class QueueTicketsController {
   }
 
   @Get(':id')
-  @Roles(UserRole.DOCTOR, UserRole.RECEPTIONIST, UserRole.ADMIN)
-  @ApiOperation({ summary: 'Get one queue ticket' })
+  @Roles(UserRole.PATIENT, UserRole.DOCTOR, UserRole.RECEPTIONIST, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Get one queue ticket (patients/doctors: own only) with position and ETA' })
   getOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.queueService.getById(id, user);
   }

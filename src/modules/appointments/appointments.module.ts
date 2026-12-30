@@ -9,6 +9,7 @@ import { SlotsModule } from '../slots/slots.module.js';
 import { PatientsModule } from '../patients/patients.module.js';
 import { DoctorsModule } from '../doctors/doctors.module.js';
 import { AuditHookModule } from '../../common/audit/audit-hook.module.js';
+import { WaitlistModule } from '../waitlist/waitlist.module.js';
 
 /**
  * Person 3: appointments.
@@ -17,7 +18,7 @@ import { AuditHookModule } from '../../common/audit/audit-hook.module.js';
  * can check in and complete appointments inside its own transaction.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([Appointment]), SlotsModule, PatientsModule, DoctorsModule, AuditHookModule],
+  imports: [TypeOrmModule.forFeature([Appointment]), SlotsModule, PatientsModule, DoctorsModule, AuditHookModule, WaitlistModule],
   controllers: [AppointmentsController],
   providers: [AppointmentsService],
   exports: [AppointmentsService],
